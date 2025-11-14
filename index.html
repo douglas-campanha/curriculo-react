@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Criador de Currículo Digital</title>
+  <!-- Carrega Tailwind CSS para estilização (necessário para a aparência) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Carrega React e ReactDOM (necessário para o JSX) -->
+  <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <!-- Carrega Babel para transpilar JSX no navegador -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <!-- Carrega Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.js"></script>
+  <!-- Carrega Firebase SDKs -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, doc, setDoc, onSnapshot, connectFirestoreEmulator } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    // Define as referências no escopo global para que o código JSX possa acessá-las
+    window.firebase = {
+      initializeApp,
+      getAuth,
+      signInAnonymously,
+      signInWithCustomToken,
+      onAuthStateChanged,
+      getFirestore,
+      doc,
+      setDoc,
+      onSnapshot
+    };
+    window.lucide = window.lucide || {}; // Garante que lucide existe
+
+    // Expor os ícones necessários
+    window.lucide.Mail = lucide.icons.mail;
+    window.lucide.Briefcase = lucide.icons.briefcase;
+    window.lucide.GraduationCap = lucide.icons.graduationCap;
+    window.lucide.User = lucide.icons.user;
+    window.lucide.Save = lucide.icons.save;
+    window.lucide.FileText = lucide.icons.fileText;
+    window.lucide.ChevronLeft = lucide.icons.chevronLeft;
+    window.lucide.ChevronRight = lucide.icons.chevronRight;
+    window.lucide.Plus = lucide.icons.plus;
+    window.lucide.Trash2 = lucide.icons.trash2;
+    window.lucide.Loader2 = lucide.icons.loader2;
+    window.lucide.Link = lucide.icons.link;
+
+    console.log("Módulos Firebase e Ícones carregados no escopo global.");
+  </script>
+</head>
+<body class="bg-gray-100 antialiased font-sans">
+<div id="root">
+  <!-- O aplicativo React será montado aqui -->
+  <div class="flex justify-center items-center h-screen">
+    <svg class="animate-spin -ml-1 mr-3 h-5 w-5 text-indigo-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+      <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+      <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+    </svg>
+    Carregando aplicação...
+  </div>
+</div>
+
+<!-- Código JSX/React da aplicação -->
+<script type="text/babel">
+  // Importações de dependências globais (expostas no script module acima)
+  const { useState, useEffect, useCallback } = React;
+  const {
+    initializeApp,
+    getAuth,
+    signInAnonymously,
+    signInWithCustomToken,
+    onAuthStateChanged,
+    getFirestore,
+    doc,
+    setDoc,
+    onSnapshot
+  } = window.firebase || {};
+
+  const {
+    Mail,
+    Briefcase,
+    GraduationCap,
+    User,
+    Save,
+    FileText,
+    ChevronLeft,
+    ChevronRight,
+    Plus,
+    Trash2,
+    Loader2,
+    Link
+  } = window.lucide || {};
+
+  // --- Variáveis globais de configuração do Firebase (Obrigatórias) ---
+  // Elas são fornecidas automaticamente pelo ambiente, mas mantemos o fallback
+  const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+  const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+  const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+  // --- Estrutura de dados padrão do CV ---
+  const initialCvData = {
+    personal: { name: 'Seu Nome', title: 'Seu Cargo', email: '', phone: '', summary: 'Este é o seu resumo profissional. Clique em Editar para começar a personalização!' },
+    education: [],
+    experience: [],
+  };
+
+  const getDefaultEducation = () => ({ id: crypto.randomUUID(), institution: 'Universidade Exemplo', degree: 'Bacharelado em Ciência da Computação', years: '2018 - 2022', description: 'Foco em desenvolvimento web e inteligência artificial.' });
+  const getDefaultExperience = () => ({ id: crypto.randomUUID(), company: 'Tech Solutions Ltda.', role: 'Desenvolvedor Frontend Sênior', years: '2022 - Atual', description: 'Liderança técnica e desenvolvimento de novas features usando React.' });
+
+  // --- Componente principal do Aplicativo ---
+  const App = () => {
+    const [db, setDb] = useState(null);
+    const [auth, setAuth] = useState(null);
+    const [userId, setUserId] = useState(null);
+    const [isAuthReady, setIsAuthReady] = useState(false);
+    const [cvData, setCvData] = useState(initialCvData);
+    const [view, setView] = useState('form'); // 'form' ou 'preview'
+    const [isSaving, setIsSaving] = useState(false);
+    const [error, setError] = useState('');
+
+    // 1. Inicialização do Firebase e Autenticação
+    useEffect(() => {
+      if (!firebaseConfig || !initializeApp || !getAuth || !getFirestore) {
+        setError("Erro: Bibliotecas Firebase não carregadas. Verifique as CDNs no <head>.");
+        return;
+      }
+
+      try {
+        const app = initializeApp(firebaseConfig);
+        const authInstance = getAuth(app);
+        const dbInstance = getFirestore(app);
+
+        setDb(dbInstance);
+        setAuth(authInstance);
+
+        const authenticate = async () => {
+          try {
+            if (initialAuthToken) {
+              await signInWithCustomToken(authInstance, initialAuthToken);
+            } else {
+              await signInAnonymously(authInstance);
+            }
+          } catch (e) {
+            console.error("Erro durante a autenticação:", e);
+            setUserId(crypto.randomUUID());
+          } finally {
+            setIsAuthReady(true);
+          }
+        };
+
+        const unsubscribeAuth = onAuthStateChanged(authInstance, (user) => {
+          if (user) {
+            setUserId(user.uid);
+            console.log("Usuário autenticado:", user.uid);
+          } else {
+            if (!isAuthReady) {
+              authenticate();
+            }
+          }
+        });
+
+        return () => unsubscribeAuth();
+      } catch (e) {
+        console.error("Erro ao inicializar Firebase:", e);
+        setError("Não foi possível inicializar o Firebase. Verifique a configuração.");
+      }
+    }, []);
+
+    // 2. Listener do Firestore (Real-time data)
+    useEffect(() => {
+      if (!isAuthReady || !db || !userId || !onSnapshot || !doc) return;
+
+      const cvDocRef = doc(db,
+        `artifacts/${appId}/users/${userId}/cv_data/main_cv`
+      );
+
+      console.log("Configurando listener para o doc:", cvDocRef.path);
+
+      const unsubscribeSnapshot = onSnapshot(cvDocRef, (docSnap) => {
+        if (docSnap.exists()) {
+          const data = docSnap.data();
+          setCvData(data);
+          if (data.education.length === 0) {
+            // Adiciona itens de demonstração se o doc for novo
+            setCvData(prev => ({
+              ...prev,
+              education: [getDefaultEducation()],
+              experience: [getDefaultExperience()]
+            }));
+          }
+        } else {
+          console.log("Documento CV não encontrado, usando dados iniciais.");
+          setCvData(initialCvData);
+        }
+        setIsSaving(false);
+      }, (e) => {
+        console.error("Erro ao ouvir o Firestore:", e);
+        setError("Erro ao carregar dados em tempo real.");
+      });
+
+      return () => unsubscribeSnapshot();
+    }, [isAuthReady, db, userId]);
+
+    // 3. Função de Salvamento
+    const saveCv = useCallback(async (data) => {
+      if (!db || !userId || !setDoc || !doc) {
+        setError("Erro: Serviço de banco de dados não está pronto.");
+        return;
+      }
+
+      setIsSaving(true);
+      setError('');
+
+      try {
+        const cvDocRef = doc(db,
+          `artifacts/${appId}/users/${userId}/cv_data/main_cv`
+        );
+
+        await setDoc(cvDocRef, data, { merge: true });
+        console.log("CV salvo com sucesso!");
+      } catch (e) {
+        console.error("Erro ao salvar CV:", e);
+        setError("Erro ao salvar os dados do currículo.");
+      }
+    }, [db, userId]);
+
+    // 4. Manipuladores de Estado e Dados
+    const handlePersonalChange = (e) => {
+      const { name, value } = e.target;
+      const newCvData = {
+        ...cvData,
+        personal: { ...cvData.personal, [name]: value }
+      };
+      setCvData(newCvData);
+      saveCv(newCvData);
+    };
+
+    const handleSectionChange = (sectionName, id, field, value) => {
+      const newCvData = {
+        ...cvData,
+        [sectionName]: cvData[sectionName].map(item =>
+          item.id === id ? { ...item, [field]: value } : item
+        ),
+      };
+      setCvData(newCvData);
+      saveCv(newCvData);
+    };
+
+    const handleAddItem = (sectionName, defaultItemFn) => {
+      const newItem = defaultItemFn();
+      const newCvData = {
+        ...cvData,
+        [sectionName]: [...cvData[sectionName], newItem],
+      };
+      setCvData(newCvData);
+      saveCv(newCvData);
+    };
+
+    const handleRemoveItem = (sectionName, id) => {
+      const newCvData = {
+        ...cvData,
+        [sectionName]: cvData[sectionName].filter(item => item.id !== id),
+      };
+      setCvData(newCvData);
+      saveCv(newCvData);
+    };
+
+    // --- Componentes de UI/Auxiliares ---
+
+    const IconComponent = ({ icon: Icon, size = 14, className = "" }) => {
+      if (!Icon) return null;
+      return <Icon size={size} className={className} />;
+    };
+
+    const FieldInput = ({ label, name, value, onChange, icon, type = 'text', textarea = false }) => (
+      <div className="mb-4">
+        <label className="text-xs font-semibold text-gray-600 flex items-center mb-1">
+          {icon && <IconComponent icon={icon} size={14} className="mr-1 text-indigo-500" />}
+          {label}
+        </label>
+        {textarea ? (
+          <textarea
+            name={name}
+            value={value}
+            onChange={onChange}
+            rows={3}
+            className="w-full p-2 border border-gray-300 rounded-lg text-sm focus:ring-indigo-500 focus:border-indigo-500 transition duration-150 shadow-sm"
+            placeholder={`Seu ${label.toLowerCase()}`}
+          />
+        ) : (
+          <input
+            type={type}
+            name={name}
+            value={value}
+            onChange={onChange}
+            className="w-full p-2 border border-gray-300 rounded-lg text-sm focus:ring-indigo-500 focus:border-indigo-500 transition duration-150 shadow-sm"
+            placeholder={`Seu ${label.toLowerCase()}`}
+          />
+        )}
+      </div>
+    );
+
+    const SectionHeader = ({ title, icon, onAdd, isVisible }) => (
+      <div className={`flex justify-between items-center p-4 rounded-t-xl cursor-pointer transition duration-300 ${isVisible ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>
+        <h2 className="text-lg font-bold flex items-center">
+          {icon && <IconComponent icon={icon} size={20} className="mr-2" />}
+          {title}
+        </h2>
+        <button
+          onClick={onAdd}
+          className="text-white bg-indigo-500 p-2 rounded-full shadow-lg hover:bg-indigo-400 transition duration-150"
+          aria-label={`Adicionar ${title}`}
+        >
+          <IconComponent icon={Plus} size={16} />
+        </button>
+      </div>
+    );
+
+    // --- Visão de Formulário (FormView) ---
+    const FormView = () => (
+      <div className="p-4 space-y-8">
+
+        {/* Dados Pessoais */}
+        <div className="bg-white rounded-xl shadow-lg border border-gray-100">
+          <div className="p-4 bg-indigo-600 text-white rounded-t-xl">
+            <h2 className="text-lg font-bold flex items-center">
+              <IconComponent icon={User} size={20} className="mr-2" />
+              Dados Pessoais
+            </h2>
+          </div>
+          <div className="p-4">
+            <FieldInput label="Nome Completo" name="name" value={cvData.personal.name} onChange={handlePersonalChange} icon={User} />
+            <FieldInput label="Título Profissional" name="title" value={cvData.personal.title} onChange={handlePersonalChange} icon={Briefcase} />
+            <FieldInput label="Email" name="email" value={cvData.personal.email} onChange={handlePersonalChange} icon={Mail} type="email" />
+            <FieldInput label="Telefone" name="phone" value={cvData.personal.phone} onChange={handlePersonalChange} icon={Link} type="tel" />
+            <FieldInput label="Resumo Profissional" name="summary" value={cvData.personal.summary} onChange={handlePersonalChange} icon={FileText} textarea />
+          </div>
+        </div>
+
+        {/* Experiência Profissional */}
+        <div className="bg-white rounded-xl shadow-lg border border-gray-100">
+          <SectionHeader
+            title="Experiência Profissional"
+            icon={Briefcase}
+            onAdd={() => handleAddItem('experience', getDefaultExperience)}
+            isVisible={true}
+          />
+          <div className="p-4 space-y-6">
+            {cvData.experience.length === 0 && <p className="text-sm text-gray-500 text-center py-2">Nenhuma experiência adicionada.</p>}
+            {cvData.experience.map((item) => (
+              <div key={item.id} className="p-4 border border-gray-200 rounded-lg relative">
+                <button
+                  onClick={() => handleRemoveItem('experience', item.id)}
+                  className="absolute top-2 right-2 text-red-500 hover:text-red-700 transition duration-150"
+                  aria-label="Remover Experiência"
+                >
+                  <IconComponent icon={Trash2} size={18} />
+                </button>
+                <FieldInput
+                  label="Empresa"
+                  name="company"
+                  value={item.company}
+                  onChange={(e) => handleSectionChange('experience', item.id, 'company', e.target.value)}
+                />
+                <FieldInput
+                  label="Cargo"
+                  name="role"
+                  value={item.role}
+                  onChange={(e) => handleSectionChange('experience', item.id, 'role', e.target.value)}
+                />
+                <FieldInput
+                  label="Período (Ex: 2020 - Atual)"
+                  name="years"
+                  value={item.years}
+                  onChange={(e) => handleSectionChange('experience', item.id, 'years', e.target.value)}
+                />
+                <FieldInput
+                  label="Descrição das Atividades"
+                  name="description"
+                  value={item.description}
+                  onChange={(e) => handleSectionChange('experience', item.id, 'description', e.target.value)}
+                  textarea
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Educação */}
+        <div className="bg-white rounded-xl shadow-lg border border-gray-100">
+          <SectionHeader
+            title="Educação"
+            icon={GraduationCap}
+            onAdd={() => handleAddItem('education', getDefaultEducation)}
+            isVisible={true}
+          />
+          <div className="p-4 space-y-6">
+            {cvData.education.length === 0 && <p className="text-sm text-gray-500 text-center py-2">Nenhuma formação adicionada.</p>}
+            {cvData.education.map((item) => (
+              <div key={item.id} className="p-4 border border-gray-200 rounded-lg relative">
+                <button
+                  onClick={() => handleRemoveItem('education', item.id)}
+                  className="absolute top-2 right-2 text-red-500 hover:text-red-700 transition duration-150"
+                  aria-label="Remover Educação"
+                >
+                  <IconComponent icon={Trash2} size={18} />
+                </button>
+                <FieldInput
+                  label="Instituição"
+                  name="institution"
+                  value={item.institution}
+                  onChange={(e) => handleSectionChange('education', item.id, 'institution', e.target.value)}
+                />
+                <FieldInput
+                  label="Curso/Grau"
+                  name="degree"
+                  value={item.degree}
+                  onChange={(e) => handleSectionChange('education', item.id, 'degree', e.target.value)}
+                />
+                <FieldInput
+                  label="Período (Ex: 2018 - 2022)"
+                  name="years"
+                  value={item.years}
+                  onChange={(e) => handleSectionChange('education', item.id, 'years', e.target.value)}
+                />
+                <FieldInput
+                  label="Detalhes Relevantes"
+                  name="description"
+                  value={item.description}
+                  onChange={(e) => handleSectionChange('education', item.id, 'description', e.target.value)}
+                  textarea
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+
+    // --- Componente de Visualização (PreviewView) ---
+    const PreviewView = ({ data }) => {
+      const { personal, education, experience } = data;
+
+      const Section = ({ title, icon, children }) => (
+        <div className="mb-6">
+          <h3 className="text-xl font-bold border-b-2 border-indigo-500 pb-1 mb-3 text-indigo-700 flex items-center">
+            {icon && <IconComponent icon={icon} size={20} className="mr-2" />}
+            {title}
+          </h3>
+          {children}
+        </div>
+      );
+
+      const ItemDetail = ({ title, subtitle, years, description }) => (
+        <div className="mb-4">
+          <div className="flex justify-between items-start">
+            <div>
+              <h4 className="font-semibold text-gray-800">{title}</h4>
+              <p className="text-sm text-gray-600 italic">{subtitle}</p>
+            </div>
+            <span className="text-xs font-medium text-indigo-600 min-w-[70px] text-right">{years}</span>
+          </div>
+          {description && (
+            <p className="text-sm text-gray-700 mt-1 whitespace-pre-line">
+              {description}
+            </p>
+          )}
+        </div>
+      );
+
+
+      return (
+        <div className="p-4 md:p-8 max-w-4xl mx-auto bg-white shadow-xl rounded-xl">
+          {/* Cabeçalho Pessoal */}
+          <header className="text-center pb-4 mb-6 border-b border-gray-200">
+            <h1 className="text-3xl font-extrabold text-gray-900">{personal.name || 'Seu Nome Completo'}</h1>
+            <p className="text-lg text-indigo-600 font-medium mt-1">{personal.title || 'Seu Título Profissional'}</p>
+            <div className="flex justify-center flex-wrap gap-x-4 mt-2 text-sm text-gray-600">
+              {personal.email && <span className="flex items-center"><IconComponent icon={Mail} size={12} className="mr-1" />{personal.email}</span>}
+              {personal.phone && <span className="flex items-center"><IconComponent icon={Link} size={12} className="mr-1 transform rotate-90" />{personal.phone}</span>}
+            </div>
+          </header>
+
+          {/* Resumo */}
+          {personal.summary && (
+            <Section title="Resumo Profissional" icon={User}>
+              <p className="text-base text-gray-700 whitespace-pre-line">{personal.summary}</p>
+            </Section>
+          )}
+
+          {/* Experiência */}
+          {experience.length > 0 && (
+            <Section title="Experiência Profissional" icon={Briefcase}>
+              {experience.map(exp => (
+                <ItemDetail
+                  key={exp.id}
+                  title={exp.role}
+                  subtitle={exp.company}
+                  years={exp.years}
+                  description={exp.description}
+                />
+              ))}
+            </Section>
+          )}
+
+          {/* Educação */}
+          {education.length > 0 && (
+            <Section title="Educação" icon={GraduationCap}>
+              {education.map(edu => (
+                <ItemDetail
+                  key={edu.id}
+                  title={edu.degree}
+                  subtitle={edu.institution}
+                  years={edu.years}
+                  description={edu.description}
+                />
+              ))}
+            </Section>
+          )}
+
+          {/* Rodapé (ID do Usuário para Acesso) */}
+          {userId && (
+            <div className="mt-8 pt-4 border-t border-gray-100 text-center text-xs text-gray-500">
+              <p>Curriculum ID (para acesso online): <span className="font-mono text-gray-700">{userId}</span></p>
+            </div>
+          )}
+        </div>
+      );
+    };
+
+    // --- Renderização Principal ---
+
+    if (error) {
+      return (
+        <div className="flex justify-center items-center h-screen bg-red-50 p-4">
+          <p className="text-red-700 font-semibold">{error}</p>
+        </div>
+      );
+    }
+
+    return (
+      <div className="min-h-screen bg-gray-50 font-sans">
+        <div className="max-w-xl mx-auto min-h-screen shadow-2xl bg-white border-x border-gray-200">
+
+          {/* Barra Superior */}
+          <header className="sticky top-0 z-10 bg-indigo-700 text-white shadow-lg p-4 flex justify-between items-center rounded-b-xl">
+            <h1 className="text-xl font-bold">
+              {view === 'form' ? 'Editor de Currículo' : 'Pré-visualização do CV'}
+            </h1>
+            <div className="flex items-center space-x-3">
+                    <span className={`text-sm flex items-center ${isSaving ? 'text-indigo-200' : 'text-green-300'}`}>
+                        {isSaving ? <IconComponent icon={Loader2} size={16} className="animate-spin mr-1" /> : <IconComponent icon={Save} size={16} className="mr-1" />}
+                      {isSaving ? 'Salvando...' : 'Salvo'}
+                    </span>
+              <button
+                onClick={() => setView(view === 'form' ? 'preview' : 'form')}
+                className="p-2 bg-indigo-500 rounded-full hover:bg-indigo-400 transition duration-150 shadow-md flex items-center"
+                aria-label={view === 'form' ? 'Ver Pré-visualização' : 'Voltar ao Editor'}
+                disabled={isSaving}
+              >
+                {view === 'form' ? <IconComponent icon={FileText} size={20} /> : <IconComponent icon={ChevronLeft} size={20} />}
+              </button>
+            </div>
+          </header>
+
+          {/* Conteúdo Principal */}
+          <main className="pb-20">
+            {view === 'form' ? <FormView /> : <PreviewView data={cvData} />}
+          </main>
+
+          {/* Barra de Navegação Inferior (Alternativa para mobile) */}
+          <footer className="sticky bottom-0 z-10 bg-white border-t border-gray-200 p-3 shadow-2xl flex justify-center space-x-6 md:hidden">
+            <button
+              onClick={() => setView('form')}
+              className={`flex flex-col items-center p-2 rounded-lg transition ${view === 'form' ? 'text-indigo-600 bg-indigo-50' : 'text-gray-500 hover:text-indigo-600'}`}
+            >
+              <IconComponent icon={User} size={24} />
+              <span className="text-xs mt-1">Editar</span>
+            </button>
+            <button
+              onClick={() => setView('preview')}
+              className={`flex flex-col items-center p-2 rounded-lg transition ${view === 'preview' ? 'text-indigo-600 bg-indigo-50' : 'text-gray-500 hover:text-indigo-600'}`}
+            >
+              <IconComponent icon={FileText} size={24} />
+              <span className="text-xs mt-1">Preview</span>
+            </button>
+          </footer>
+        </div>
+      </div>
+    );
+  };
+
+  ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
